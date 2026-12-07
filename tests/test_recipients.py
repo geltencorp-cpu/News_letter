@@ -61,7 +61,7 @@ def test_needs_check_carried(tmp_path):
 
 
 def test_rejects_header_injection_in_address():
-    data = {"가": [{"이름": "a", "이메일": "a@example.kr\nBcc: x@example.kr"}]}
+    data = {"가": [{"이름": "a", "이메일": "a@example.kr\nBcc: x@example.kr", "수신동의": ""}]}
     ok, ex = select(data, ["가"], set())
     assert all("\n" not in r.email for r in ok)
 
@@ -105,3 +105,48 @@ def test_sheets_token_file_wrong_shape(tmp_path):
     p = tmp_path / "t.json"; p.write_text('{"type": "service_account"}')
     with pytest.raises(RecipientError, match="refresh_token"):
         sheets.read_tabs("SID", str(p))
+
+
+# ---- 검토에서 나온 문제들 ----
+H = {"이름": "a", "수신동의": "", "확인 필요": ""}
+
+
+def test_refusal_applies_to_address_across_tabs():
+    data = {"가": [dict(H, 이메일="lee@example.kr", 수신동의="거부")],
+            "나": [dict(H, 이메일="LEE@example.kr"), dict(H, 이메일="ok@example.kr")],
+            "다": [dict(H, 이메일="x@example.kr", 수신동의="거부")]}
+    ok, ex = select(data, ["나"], set())
+    assert [r.email for r in ok] == ["ok@example.kr"]
+    assert [x.reason for x in ex] == ["수신거부"]
+
+
+@pytest.mark.parametrize("v", ["거절", "X", "n", "미동의", "NO", "보내지 마세요"])
+def test_other_refusal_wordings_are_not_sent(v):
+    ok, ex = select({"가": [dict(H, 이메일="a@example.kr", 수신동의=v)]}, ["가"], set())
+    assert not ok and ex[0].reason in ("수신거부", "수신동의 값 확인 필요")
+
+
+@pytest.mark.parametrize("v", ["", "동의", "O", "수신 동의", "Y"])
+def test_blank_or_consent_is_sent(v):
+    ok, _ = select({"가": [dict(H, 이메일="a@example.kr", 수신동의=v)]}, ["가"], set())
+    assert len(ok) == 1
+
+
+def test_header_with_space_is_recognised():
+    ok, ex = select({"가": [{"이름": "a", "이메일": "a@example.kr", "수신 동의": "거부"}]}, ["가"], set())
+    assert not ok and ex[0].reason == "수신거부"
+
+
+def test_missing_consent_column_is_error():
+    with pytest.raises(RecipientError, match="수신동의"):
+        select({"가": [{"이름": "a", "이메일": "a@example.kr"}]}, ["가"], set())
+
+
+def test_uncertain_addresses_excluded():
+    ok, ex = select({"가": [dict(H, 이메일="a@example.kr")]}, ["가"], set(), uncertain={"A@example.kr"})
+    assert not ok and ex[0].reason == "발송 여부 불확실"
+
+
+def test_two_addresses_in_cell_flagged():
+    ok, _ = select({"가": [dict(H, 이메일="a@example.kr, b@example.kr")]}, ["가"], set())
+    assert "주소가 2개" in ok[0].needs_check

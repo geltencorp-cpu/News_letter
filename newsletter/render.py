@@ -6,7 +6,7 @@ import urllib.parse
 from dataclasses import dataclass, field
 
 from .feeds import http_get
-from .images import ImageError, load_image, placeholder, read_source
+from .images import ImageError, load_image, load_png, placeholder
 from .template import build_html, build_text
 
 MAX_BYTES = 3_000_000
@@ -40,19 +40,19 @@ def _blend(hex_color, amount):
 
 
 def resolve_theme(issue):
-    """(색 dict, 장식 그림 경로 또는 None)"""
+    """(색 dict, 장식 그림: ("builtin", 경로) | ("custom", 호 파일의 값) | None)"""
     theme = issue["theme"]
     if isinstance(theme, str):
         with open(os.path.join(TEMPLATES, "themes.json"), encoding="utf-8") as f:
             t = dict(json.load(f)[theme])
-        return t, os.path.join(TEMPLATES, "assets", t["deco"])
+        return t, ("builtin", os.path.join(TEMPLATES, "assets", t["deco"]))
     t = {"bg": theme["bg"], "accent": theme.get("accent", "#ffc72c"),
          "box": theme.get("box") or _blend(theme["bg"], 0.10),
          "box_border": theme.get("box_border") or _blend(theme["bg"], 0.24)}
     deco = theme.get("deco")
-    if deco and not os.path.isabs(deco):
-        deco = os.path.join(issue["base_dir"], deco)
-    return t, deco
+    if deco is not None and not isinstance(deco, str):
+        raise ImageError("theme.deco는 그림 경로(글자)여야 합니다")
+    return t, (("custom", deco) if deco else None)
 
 
 def load_images(issue, channel, fetch=http_get):
@@ -64,11 +64,16 @@ def load_images(issue, channel, fetch=http_get):
         images[f"card{i}"] = load_image(c["image"], base, fetch, 624, 1.64)
     for key in ("youtube", "blog"):
         src = channel[key].get("image")
+        if src is not None and not isinstance(src, str):
+            raise ImageError(f"channel.{key}.image는 그림 경로나 주소(글자)여야 합니다")
         images[key] = load_image(src, base, fetch, 624, 1.73) if src else placeholder(624, 360, theme["bg"])
     with open(os.path.join(TEMPLATES, "assets", "logo.png"), "rb") as f:
         images["logo"] = f.read()
-    if deco:
-        images["deco"] = read_source(deco, base, fetch)
+    if deco and deco[0] == "builtin":
+        with open(deco[1], "rb") as f:
+            images["deco"] = f.read()
+    elif deco:
+        images["deco"] = load_png(deco[1], base, fetch)
     return images
 
 

@@ -30,6 +30,10 @@ class Mailer:
         self.sender, self.factory, self.smtp = sender, smtp_factory, None
 
     def __enter__(self):
+        self._connect()
+        return self
+
+    def _connect(self):
         port = int(self.sender["smtp_port"])
         if self.factory is smtplib.SMTP_SSL and port == 587:
             self.smtp = smtplib.SMTP(self.sender["smtp_host"], port, timeout=30)
@@ -37,9 +41,14 @@ class Mailer:
         else:
             self.smtp = self.factory(self.sender["smtp_host"], port, timeout=30)
         self.smtp.login(self.sender["address"], self.sender["password"])
-        return self
 
     def send(self, msg):
+        # 보내기 전에 연결이 살아 있는지 확인한다. 끊겼으면 아무것도 보내지 않은 상태에서 다시 연결한다.
+        if hasattr(self.smtp, "noop"):
+            try:
+                self.smtp.noop()
+            except Exception:
+                self._connect()
         self.smtp.send_message(msg)
 
     def __exit__(self, *exc):

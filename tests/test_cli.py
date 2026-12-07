@@ -1,4 +1,4 @@
-import copy, datetime, json, os
+import copy, datetime, json, os, smtplib
 from newsletter.cli import main
 
 
@@ -8,7 +8,7 @@ def nofetch(url):
 
 class SMTP:
     """가짜 SMTP. fail_on에 든 주소로 보낼 때 예외."""
-    sent, fail_on, login_error = [], set(), None
+    sent, fail_on, login_error, uncertain_on, hook = [], set(), None, set(), None
 
     def __init__(self, host, port, timeout=None):
         pass
@@ -19,8 +19,12 @@ class SMTP:
 
     def send_message(self, m):
         if m["To"] in SMTP.fail_on:
-            raise OSError("연결 끊김")
+            raise smtplib.SMTPDataError(550, b"rejected")
+        if SMTP.hook:
+            SMTP.hook(m)
         SMTP.sent.append((m["To"], m["Subject"]))
+        if m["To"] in SMTP.uncertain_on:
+            raise OSError("응답 시간 초과")
 
     def quit(self):
         pass
@@ -37,7 +41,7 @@ def run(env, *args, capsys=None, today=None):
 
 
 def setup_function(_):
-    SMTP.sent, SMTP.fail_on, SMTP.login_error = [], set(), None
+    SMTP.sent, SMTP.fail_on, SMTP.login_error, SMTP.uncertain_on, SMTP.hook = [], set(), None, set(), None
 
 
 ISSUE = lambda env: str(env.issue_path)
@@ -186,7 +190,8 @@ def test_status_counts(env, capsys):
     code, out = run(env, "--json", "status", ISSUE(env), capsys=capsys)
     d = json.loads(out)
     assert d["sent"] == 3 and d["remaining"] == 1
-    assert d["failed"] == [{"email": "kim@example.kr", "category": "안전과", "error": "연결 끊김"}]
+    assert [(f["email"], f["category"]) for f in d["failed"]] == [("kim@example.kr", "안전과")]
+    assert "550" in d["failed"][0]["error"] and d["uncertain"] == []
     assert {c["name"]: c["sent"] for c in d["categories"]} == {"안전과": 1, "교통·도로과": 2}
 
 
@@ -234,3 +239,83 @@ def test_missing_config_is_clean_error(env, capsys):
     SMTP.sent = []
     code = main(["--config", str(env.root / "none.json"), "plan"], fetch=nofetch, smtp_factory=SMTP)
     assert code == 2 and "오류" in capsys.readouterr().out
+
+
+# ---- 검토에서 나온 문제들 ----
+
+def test_uncertain_send_is_not_retried_automatically(env, capsys):
+    tested(env)
+    SMTP.uncertain_on = {"kim@example.kr"}
+    code, out = run(env, "send", ISSUE(env), "--confirm", "4", capsys=capsys)
+    assert code == 1 and "불확실 1" in out
+    SMTP.uncertain_on = set()
+    code, out = run(env, "send", ISSUE(env), "--confirm", "0", capsys=capsys)
+    assert code == 0 and SMTP.sent == []
+    code, out = run(env, "--json", "status", ISSUE(env), capsys=capsys)
+    assert [u["email"] for u in json.loads(out)["uncertain"]] == ["kim@example.kr"]
+    code, out = run(env, "send", ISSUE(env), "--confirm", "1", "--retry-uncertain", capsys=capsys)
+    assert code == 0 and [t for t, _ in SMTP.sent] == ["kim@example.kr"]
+
+
+def test_crash_between_send_and_log_is_uncertain(env, capsys):
+    tested(env)
+    from newsletter.sendlog import SendLog
+    SendLog(env.config["out_dir"], "2027-vol01").record_attempt("hong@example.kr", "안전과")
+    code, out = run(env, "send", ISSUE(env), "--confirm", "3", capsys=capsys)
+    assert code == 0 and "hong@example.kr" not in [t for t, _ in SMTP.sent]
+
+
+def test_send_refused_when_new_recipient_appears_after_test(env, capsys):
+    import shutil
+    d = env.root / "csv"; shutil.copytree(env.config["recipients"]["csv_dir"], d)
+    c = copy.deepcopy(env.config); c["recipients"]["csv_dir"] = str(d); env.write_config(c)
+    tested(env)
+    p = d / "안전과.csv"
+    lines = p.read_text(encoding="utf-8").splitlines()
+    lines[1] = lines[1].replace("hong@example.kr", "stranger@example.kr")
+    p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    code, out = run(env, "send", ISSUE(env), "--confirm", "4", capsys=capsys)
+    assert code == 2 and "대상" in out and SMTP.sent == []
+
+
+def test_only_latest_test_counts(env, capsys):
+    tested(env)
+    d = copy.deepcopy(env.issue); d["hero"]["title"] = "B안"; env.write_issue(d)
+    run(env, "build", ISSUE(env)); run(env, "test", ISSUE(env))
+    env.write_issue(env.issue)
+    code, out = run(env, "send", ISSUE(env), "--confirm", "4", capsys=capsys)
+    assert code == 2 and SMTP.sent == []
+
+
+def test_second_send_while_first_is_running_is_refused(env, capsys):
+    tested(env)
+    inner = {}
+
+    def hook(m):
+        if "code" not in inner:
+            inner["code"] = main(["--config", str(env.config_path), "send", ISSUE(env), "--confirm", "4"],
+                                 fetch=nofetch, smtp_factory=SMTP, sleep=lambda s: None)
+    SMTP.hook = hook
+    code, out = run(env, "send", ISSUE(env), "--confirm", "4", capsys=capsys)
+    assert inner["code"] == 2 and "이미 발송이 진행 중" in out
+    assert sorted(t for t, _ in SMTP.sent) == ["hong@example.kr", "jung@example.kr", "kim@example.kr", "two@example.kr"]
+
+
+CAL3 = [dict(CAL[0], categories=["안전과", "교통·도로과"]), CAL[1]]
+
+
+def test_plan_reports_calendar_categories_missing_from_issue(env, capsys):
+    (env.root / "calendar.json").write_text(json.dumps(CAL3, ensure_ascii=False), encoding="utf-8")
+    d = copy.deepcopy(env.issue); d["categories"] = ["안전과"]; env.write_issue(d)
+    tested(env); run(env, "send", ISSUE(env), "--confirm", "2")
+    code, out = run(env, "--json", "plan", capsys=capsys, today=datetime.date(2026, 12, 20))
+    due = json.loads(out)["due"]
+    assert due and due[0]["missing_categories"] == ["교통·도로과"]
+
+
+def test_plan_moves_past_issue_to_late(env, capsys):
+    write_cal(env)
+    code, out = run(env, "--json", "plan", capsys=capsys, today=datetime.date(2027, 6, 1))
+    d = json.loads(out)
+    assert "2027-vol01" not in [x["issue_id"] for x in d["due"]]
+    assert "2027-vol01" in [x["issue_id"] for x in d["late"]]

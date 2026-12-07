@@ -34,12 +34,14 @@ def _safe_name(name):
 class Job:
     """한 호에 대한 작업 묶음: 설정, 호 내용, 수신자, 발송 기록."""
 
-    def __init__(self, cfg, issue_path, tables):
+    def __init__(self, cfg, issue_path, tables, include_uncertain=False):
         self.cfg = cfg
         self.issue = load_issue(issue_path)
         self.log = SendLog(cfg["out_dir"], self.issue["id"])
         self.rows = read_rows(cfg, tables)
-        self.targets, self.excluded = select(self.rows, self.issue["categories"], self.log.sent_emails())
+        self.uncertain = self.log.uncertain_emails()
+        self.targets, self.excluded = select(self.rows, self.issue["categories"], self.log.sent_emails(),
+                                             () if include_uncertain else self.uncertain)
         self.dir = os.path.join(cfg["out_dir"], self.issue["id"])
         self.channel_path = os.path.join(self.dir, "channel.json")
 
@@ -191,7 +193,7 @@ def cmd_test(args, cfg, fetch, tables, smtp_factory, sleep, **_):
         raise Stop(f"시험 메일 발송에 실패했습니다: {e}", 1)
     finally:
         mailer.__exit__(None, None, None)
-    job.log.record_test([content_hash(r) for r in rendered.values()])
+    job.log.record_test([content_hash(r) for r in rendered.values()], [r.email for r in job.targets])
     data = {"issue_id": job.issue["id"], "test_recipients": cfg["test_recipients"], "variants": len(variants),
             "messages": len(sent), "total": len(job.targets)}
     _emit(args, data, [f"[{job.issue['id']}] 시험 메일을 보냈습니다: {', '.join(cfg['test_recipients'])}",
@@ -200,75 +202,112 @@ def cmd_test(args, cfg, fetch, tables, smtp_factory, sleep, **_):
     return 0
 
 
+# 서버가 분명히 거절한 경우만 "실패"(다시 보내도 안전). 그 밖의 예외는 보냈는지 알 수 없다.
+_REJECTED = (smtplib.SMTPRecipientsRefused, smtplib.SMTPSenderRefused, smtplib.SMTPDataError)
+
+
 def cmd_send(args, cfg, fetch, tables, smtp_factory, sleep, **_):
-    job = Job(cfg, args.issue, tables)
+    log = SendLog(cfg["out_dir"], load_issue(args.issue)["id"])
+    try:
+        with log.lock():
+            return _send_locked(args, cfg, fetch, tables, smtp_factory, sleep)
+    except RuntimeError:
+        raise Stop("이 호는 이미 발송이 진행 중입니다. 끝난 뒤 status로 결과를 확인하세요. 아무에게도 보내지 않았습니다.")
+
+
+def _send_locked(args, cfg, fetch, tables, smtp_factory, sleep):
+    job = Job(cfg, args.issue, tables, include_uncertain=args.retry_uncertain)
     n = len(job.targets)
     if n == 0 and args.confirm == 0:
-        _emit(args, {"issue_id": job.issue["id"], "sent": 0, "failed": 0}, ["보낼 사람이 없습니다(모두 발송했거나 제외됨)."])
+        lines = ["보낼 사람이 없습니다(모두 발송했거나 제외됨)."]
+        if job.uncertain and not args.retry_uncertain:
+            lines.append(f"발송 여부가 불확실한 사람이 {len(job.uncertain)}명 있습니다. status로 확인하세요.")
+        _emit(args, {"issue_id": job.issue["id"], "sent": 0, "failed": 0, "uncertain": len(job.uncertain)}, lines)
         return 0
     rendered = job.render_all(job.load_channel(), fetch)
     hashes = {c: content_hash(r) for c, r in rendered.items()}
-    if not set(hashes.values()) <= job.log.tested_hashes():
+    last = job.log.last_test()
+    if not last or not set(hashes.values()) <= set(last.get("hashes", [])):
         raise Stop("지금 내용으로 시험 발송을 한 기록이 없습니다. test 명령으로 시험 발송을 먼저 하세요"
                    "(내용이 조금이라도 바뀌면 다시 해야 합니다). 아무에게도 보내지 않았습니다.")
+    added = sorted({r.email for r in job.targets} - set(last.get("targets", [])))
+    if added:
+        raise Stop(f"시험 발송 뒤에 보낼 대상이 바뀌었습니다(새로 들어온 사람 {len(added)}명). "
+                   "build로 대상을 다시 보고하고 test부터 다시 하세요. 아무에게도 보내지 않았습니다.")
     if args.confirm != n:
         raise Stop(f"--confirm {args.confirm} 이(가) 실제 대상 인원과 다릅니다. 실제 대상은 {n}명입니다. "
                    "보고한 인원과 대상을 다시 확인하세요. 아무에게도 보내지 않았습니다.")
     limit = cfg["send"]["max_per_run"]
+    if not isinstance(limit, int) or isinstance(limit, bool):
+        raise Stop("설정의 send.max_per_run은 숫자여야 합니다.")
     if n > limit:
         raise Stop(f"한 번에 보낼 수 있는 인원({limit}명)을 넘습니다(대상 {n}명). 아무에게도 보내지 않았습니다.")
     mailer = _open_mailer(cfg, smtp_factory)
-    ok = failed = streak = 0
+    ok = failed = unsure = streak = 0
     stop_after = cfg["send"].get("max_consecutive_failures", 5)
     aborted = False
     try:
         for i, r in enumerate(job.targets):
+            job.log.record_attempt(r.email, r.category)
             try:
                 mailer.send(build_message(rendered[r.category], cfg["sender"], r.email))
-            except Exception as e:
+            except _REJECTED as e:
                 job.log.record_failed(r.email, r.category, e)
                 failed += 1
                 streak += 1
-                if streak >= stop_after:
-                    aborted = True
-                    break
+            except Exception as e:
+                job.log.record_uncertain(r.email, r.category, e)
+                unsure += 1
+                streak += 1
             else:
                 job.log.record_sent(r.email, r.category, hashes[r.category])
                 ok += 1
                 streak = 0
+            if streak >= stop_after:
+                aborted = True
+                break
             if i + 1 < n:
                 sleep(cfg["send"]["delay_seconds"])
     finally:
         mailer.__exit__(None, None, None)
-    left = n - ok
-    data = {"issue_id": job.issue["id"], "sent": ok, "failed": failed, "remaining": left, "aborted": aborted}
-    lines = [f"[{job.issue['id']}] 발송 결과: 성공 {ok}, 실패 {failed}, 남은 인원 {left}"]
+    left = n - ok - unsure
+    data = {"issue_id": job.issue["id"], "sent": ok, "failed": failed, "uncertain": unsure,
+            "remaining": left, "aborted": aborted}
+    lines = [f"[{job.issue['id']}] 발송 결과: 성공 {ok}, 실패 {failed}, 불확실 {unsure}, 남은 인원 {left}"]
     if aborted:
-        lines.append(f"연속 {stop_after}번 실패해 중단했습니다. 메일 서버 상태를 확인하세요.")
+        lines.append(f"연속 {stop_after}번 문제가 생겨 중단했습니다. 메일 서버 상태를 확인하세요.")
+    if unsure:
+        lines.append(f"불확실 {unsure}명은 메일이 나갔는지 알 수 없습니다(응답 없이 끊김). 자동으로 다시 보내지 않습니다. "
+                     "status로 명단을 확인해 대표님께 보고하세요.")
     if left:
         lines.append(f"남은 사람에게 이어서 보내려면: send --confirm {left}")
     _emit(args, data, lines)
-    return 1 if failed else 0
+    return 1 if (failed or unsure) else 0
 
 
 def cmd_status(args, cfg, tables, **_):
     job = Job(cfg, args.issue, tables)
     entries = job.log.entries()
     sent = {e["email"]: e for e in entries if e["event"] == "sent"}
-    failed = {}
-    for e in entries:
-        if e["event"] == "failed" and e["email"] not in sent:
-            failed[e["email"]] = e
+    last = job.log.last_events()
+    failed = {em: e for em, e in last.items() if e["event"] == "failed" and em not in sent}
+    unsure = [{"email": em, "category": last[em]["category"], "error": last[em].get("error", "보내는 중 중단됨")}
+              for em in sorted(job.uncertain)]
     cats = [{"name": c, "sent": sum(1 for e in sent.values() if e["category"] == c), "remaining": job.count(c)}
             for c in job.issue["categories"]]
     tests = [e["at"] for e in entries if e["event"] == "test"]
     data = {"issue_id": job.issue["id"], "sent": len(sent), "remaining": len(job.targets),
             "failed": [{"email": e["email"], "category": e["category"], "error": e["error"]} for e in failed.values()],
-            "categories": cats, "last_test": tests[-1] if tests else None,
+            "uncertain": unsure, "categories": cats, "last_test": tests[-1] if tests else None,
             "last_sent": max((e["at"] for e in sent.values()), default=None)}
-    lines = [f"[{job.issue['id']}] 발송 {len(sent)}명, 남은 인원 {len(job.targets)}명, 실패 {len(failed)}명"]
+    lines = [f"[{job.issue['id']}] 발송 {len(sent)}명, 남은 인원 {len(job.targets)}명, 실패 {len(failed)}명, "
+             f"불확실 {len(unsure)}명"]
     lines += [f"  {c['name']}: 발송 {c['sent']}, 남음 {c['remaining']}" for c in cats]
     lines += [f"  실패: {e['email']} ({e['category']}) — {e['error']}" for e in failed.values()]
+    lines += [f"  불확실: {u['email']} ({u['category']}) — {u['error']}" for u in unsure]
+    if unsure:
+        lines.append("  ※ 불확실한 사람은 메일이 이미 갔을 수 있습니다. 대표님이 다시 보내라고 하면: "
+                     f"send --confirm {len(job.targets) + len(unsure)} --retry-uncertain")
     lines.append("마지막 시험 발송: " + (data["last_test"] or "없음"))
     _emit(args, data, lines)
     return 0
@@ -285,13 +324,24 @@ def cmd_plan(args, cfg, tables, today, **_):
     except Exception as e:
         raise Stop(f"영업 달력을 읽을 수 없습니다: {e}")
     rows = read_rows(cfg, tables)
-    due, upcoming, covered = [], [], set()
+    due, late, upcoming, covered = [], [], [], set()
+    ents = []
     for ent in cal:
-        covered.update(ent.get("categories", []))
+        if not isinstance(ent, dict) or not isinstance(ent.get("issue_id"), str) \
+                or not isinstance(ent.get("categories"), list):
+            raise Stop("영업 달력 항목에는 issue_id(글자)와 categories(목록)가 있어야 합니다.")
         try:
             start = datetime.date.fromisoformat(ent["prepare_from"])
+            until = datetime.date.fromisoformat(ent["send_until"]) if ent.get("send_until") else None
         except Exception:
-            raise Stop(f"영업 달력의 prepare_from 날짜가 올바르지 않습니다: {ent.get('issue_id')}")
+            raise Stop(f"영업 달력의 날짜가 올바르지 않습니다: {ent['issue_id']}")
+        ents.append((start, until, ent))
+    ents.sort(key=lambda x: x[0])
+    for idx, (start, until, ent) in enumerate(ents):
+        covered.update(ent["categories"])
+        # 마감: send_until이 없으면 다음 호의 준비 시작일, 마지막 호는 준비 시작 뒤 90일
+        if until is None:
+            until = ents[idx + 1][0] if idx + 1 < len(ents) else start + datetime.timedelta(days=90)
         path = os.path.join(cfg["issues_dir"], ent["issue_id"] + ".json")
         item = {k: ent.get(k) for k in ("issue_id", "period", "topic", "theme", "categories", "prepare_from", "send_from")}
         item["issue_file"] = path
@@ -301,24 +351,35 @@ def cmd_plan(args, cfg, tables, today, **_):
             continue
         log = SendLog(cfg["out_dir"], ent["issue_id"])
         item["sent"] = len(log.sent_emails())
+        item["missing_categories"] = []
         if item["issue_file_exists"]:
             try:
-                targets, _ = select(rows, load_issue(path)["categories"], log.sent_emails())
-                item["remaining"] = len(targets)
+                iss = load_issue(path)
+                if iss["id"] != ent["issue_id"]:
+                    item["problem"] = f"호 파일 안의 연도·VOL({iss['id']})이 파일 이름과 다릅니다"
+                else:
+                    targets, _ = select(rows, iss["categories"], log.sent_emails(), log.uncertain_emails())
+                    item["remaining"] = len(targets)
+                    item["missing_categories"] = [c for c in ent["categories"] if c not in iss["categories"]]
             except ERRORS as e:
                 item["problem"] = str(e)
-            if item.get("remaining") == 0 and item["sent"] > 0:
-                continue
-        elif item["sent"] > 0:
+            done = item.get("remaining") == 0 and item["sent"] > 0 and not item["missing_categories"]
+        else:
+            done = item["sent"] > 0
+        if done:
             continue
-        due.append(item)
+        if today >= until:
+            late.append(item)
+        else:
+            due.append(item)
     uncovered = []
     for name, rws in rows.items():
         if name not in covered:
             ok, _ = select({name: rws}, [name], set())
             if ok:
                 uncovered.append({"name": name, "count": len(ok)})
-    data = {"today": today.isoformat(), "due": due, "upcoming": upcoming, "uncovered_categories": uncovered}
+    data = {"today": today.isoformat(), "due": due, "late": late, "upcoming": upcoming,
+            "uncovered_categories": uncovered}
     lines = [f"기준일 {today.isoformat()}"]
     if not due:
         lines.append("지금 준비할 호가 없습니다.")
@@ -331,6 +392,11 @@ def cmd_plan(args, cfg, tables, today, **_):
             lines.append(f"  ※ 호 파일 문제: {d['problem']}")
         else:
             lines.append(f"  남은 대상 {d['remaining']}명, 이미 발송 {d['sent']}명")
+        if d["missing_categories"]:
+            lines.append("  ※ 달력에는 있는데 호 파일에 빠진 카테고리: " + ", ".join(d["missing_categories"]))
+    for d in late:
+        lines.append(f"지난 호(제안하지 말 것): {d['issue_id']} ({d['period']}) — 시기가 지났습니다. "
+                     f"이미 발송 {d['sent']}명" + (f", 미발송 {d['remaining']}명" if "remaining" in d else ""))
     for u in uncovered:
         lines.append(f"※ '{u['name']}' 카테고리({u['count']}명)는 영업 달력의 어느 호에도 없습니다 — 보낼 디자인이 없다고 대표님께 알려 주세요.")
     for u in upcoming:
@@ -351,6 +417,8 @@ def main(argv=None, *, fetch=http_get, smtp_factory=smtplib.SMTP_SSL, tables=Non
         p.add_argument("issue", help="호 내용 파일 경로")
         if name == "send":
             p.add_argument("--confirm", type=int, required=True, help="대표에게 보고한 대상 인원수")
+            p.add_argument("--retry-uncertain", action="store_true",
+                           help="발송 여부가 불확실한 사람도 다시 보냄(대표가 지시했을 때만)")
     args = ap.parse_args(argv)
     handler = {"plan": cmd_plan, "build": cmd_build, "test": cmd_test, "send": cmd_send, "status": cmd_status}[args.cmd]
     try:

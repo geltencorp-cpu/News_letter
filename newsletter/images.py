@@ -22,7 +22,10 @@ def read_source(src, base_dir, fetch):
             return fetch(src)
         except Exception as e:
             raise ImageError(f"사진을 내려받지 못했습니다: {src} ({e})")
-    path = src if os.path.isabs(src) else os.path.join(base_dir, src)
+    path = os.path.realpath(src if os.path.isabs(src) else os.path.join(base_dir, src))
+    root = os.path.realpath(base_dir)
+    if not (path == root or path.startswith(root + os.sep)):
+        raise ImageError(f"호 파일 폴더 밖의 파일은 쓸 수 없습니다: {src}")
     if not os.path.isfile(path):
         raise ImageError(f"사진 파일이 없습니다: {src}")
     with open(path, "rb") as f:
@@ -59,6 +62,20 @@ def load_image(src, base_dir, fetch, max_width=1280, ratio=None, quality=82):
         im = im.resize((max_width, nh), Image.LANCZOS)
     out = io.BytesIO()
     im.save(out, "JPEG", quality=quality, optimize=True)
+    return out.getvalue()
+
+
+def load_png(src, base_dir, fetch, max_width=380):
+    """장식 그림: 실제 그림인지 확인하고 PNG로 다시 만든다(투명 배경 유지)."""
+    data = read_source(src, base_dir, fetch)
+    try:
+        im = ImageOps.exif_transpose(Image.open(io.BytesIO(data))).convert("RGBA")
+    except Exception as e:
+        raise ImageError(f"사진을 열 수 없습니다(그림 파일이 아니거나 손상됨): {src} ({e})")
+    if im.size[0] > max_width:
+        im = im.resize((max_width, int(round(im.size[1] * max_width / im.size[0]))), Image.LANCZOS)
+    out = io.BytesIO()
+    im.save(out, "PNG", optimize=True)
     return out.getvalue()
 
 

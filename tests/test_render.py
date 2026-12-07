@@ -164,3 +164,25 @@ def test_content_hash_changes_with_text(env):
     a2, _, _ = make(env, issue_change=lambda d: None)
     assert content_hash(a) != content_hash(b)
     assert len(content_hash(a)) == 16
+
+
+def test_custom_deco_must_be_a_real_image_inside_issue_folder(env):
+    (env.root / "secret.json").write_text('{"password": "x"}')
+    with pytest.raises(ImageError):
+        make(env, issue_change=lambda d: d.update(theme={"bg": "#123456", "deco": "../secret.json"}))
+    (env.root / "issues" / "notimg.png").write_text("password")
+    with pytest.raises(ImageError):
+        make(env, issue_change=lambda d: d.update(theme={"bg": "#123456", "deco": "notimg.png"}))
+
+
+def test_local_image_outside_issue_folder_rejected(env):
+    (env.root / "outside.jpg").write_bytes(jpeg())
+    with pytest.raises(ImageError, match="폴더 밖"):
+        make(env, issue_change=lambda d: d["hero"].update(image="../outside.jpg"))
+
+
+def test_custom_deco_png_is_reencoded(env):
+    from PIL import Image
+    Image.new("RGBA", (400, 200), (255, 255, 255, 40)).save(env.root / "issues" / "d.png")
+    r, _, _ = make(env, issue_change=lambda d: d.update(theme={"bg": "#123456", "deco": "d.png"}))
+    assert r.images["deco"][:4] == b"\x89PNG"
