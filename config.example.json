@@ -1,0 +1,57 @@
+{
+  "company": {
+    "name": "안전택",
+    "brand": "안전비서",
+    "tel": "031-489-4349",
+    "email": "contact@example.com",
+    "address": "경기도 성남시 분당구 대왕판교로 645번길 12, 7층 7호"
+  },
+  "stats_title": "2026년 안전택 교육 실적",
+  "stats": [
+    {
+      "value": "261",
+      "unit": "회",
+      "label": "교육 진행"
+    },
+    {
+      "value": "15,150",
+      "unit": "명",
+      "label": "참여 인원"
+    },
+    {
+      "value": "228",
+      "unit": "곳",
+      "label": "방문 기관"
+    }
+  ],
+  "links": {
+    "proposal": "https://geltencorp-cpu.github.io/SFT/",
+    "blog": "https://blog.naver.com/safe-tytech",
+    "youtube": "https://www.youtube.com/@safetytech_official"
+  },
+  "sender": {
+    "address": "your-account@naver.com",
+    "name": "안전교육 전문 기업 안전택",
+    "smtp_host": "smtp.naver.com",
+    "smtp_port": 465,
+    "password": ""
+  },
+  "test_recipients": [
+    "first-approver@example.com",
+    "second-approver@example.com"
+  ],
+  "approvers": [
+    "대표"
+  ],
+  "recipients": {
+    "source": "sheets",
+    "spreadsheet_id": "여기에-구글-시트-ID",
+    "token_file": "~/path/to/google-token.json"
+  },
+  "send": {
+    "max_per_run": 100,
+    "delay_seconds": 3,
+    "ad_prefix": true
+  },
+  "out_dir": "out"
+}

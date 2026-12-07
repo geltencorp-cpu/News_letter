@@ -1,0 +1,59 @@
+[
+  {
+    "issue_id": "2027-vol01",
+    "period": "1~2월",
+    "theme": "winter",
+    "topic": "새해 첫 안전교육, 찾아가는 교육 일정 상담",
+    "categories": [
+      "교통·도로과",
+      "안전과",
+      "교육지도사",
+      "어르신과",
+      "그외"
+    ],
+    "prepare_from": "2026-12-15",
+    "send_from": "2027-01-11"
+  },
+  {
+    "issue_id": "2027-vol02",
+    "period": "4월",
+    "theme": "spring",
+    "topic": "5월 어린이날 안전체험 부스 예약",
+    "categories": [
+      "안전과",
+      "교육지도사",
+      "체험관·센터",
+      "그외"
+    ],
+    "prepare_from": "2027-03-15",
+    "send_from": "2027-04-05"
+  },
+  {
+    "issue_id": "2027-vol03",
+    "period": "7~8월",
+    "theme": "summer",
+    "topic": "혹서기 안전교육, 2학기 교육 일정 상담",
+    "categories": [
+      "어르신과",
+      "안전과",
+      "교육지도사",
+      "산업안전"
+    ],
+    "prepare_from": "2027-06-21",
+    "send_from": "2027-07-12"
+  },
+  {
+    "issue_id": "2027-vol04",
+    "period": "9~10월",
+    "theme": "autumn",
+    "topic": "가을 축제·행사 안전체험 부스 예약",
+    "categories": [
+      "체험관·센터",
+      "교통·도로과",
+      "안전과",
+      "그외"
+    ],
+    "prepare_from": "2027-08-23",
+    "send_from": "2027-09-13"
+  }
+]

@@ -41,7 +41,8 @@ def test_message_structure():
     assert "image/jpeg" in types and "image/png" in types
     cids = {p["Content-ID"] for p in raw.walk() if p["Content-ID"]}
     assert cids == {"<hero>", "<logo>"}
-    assert raw.get_content_type() == "multipart/related"
+    assert raw.get_content_type() == "multipart/alternative"
+    assert [p.get_content_type() for p in raw.iter_parts()] == ["text/plain", "multipart/related"]
 
 
 def test_message_headers():
