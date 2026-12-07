@@ -32,6 +32,13 @@
 4. 사진 파일이 없거나 너무 커서 3MB를 넘는 경우: `build`가 어느 사진인지 말하며 멈춘다.
 5. 제목·멘트·카드 문구에 `<`, `&`, 따옴표가 들어간 경우: HTML이 깨지지 않게 이스케이프된다.
 
+## 계획 작성 뒤 바뀐 것 (설계서 5.10)
+
+- `recipients.categories` 설정은 없다. `read_rows`는 시트의 모든 탭을 읽고 열 제목에 `이름`과 `이메일`이 없는 탭은 건너뛴다. `sheets.read_tabs`는 탭 목록을 먼저 조회한다.
+- 호 파일의 `theme`은 `"winter"|"spring"|"summer"|"autumn"` 또는 `{"bg","accent","band","deco"?}` 색 객체다.
+- 설정에 `approvers: [str]`를 둔다. `build` 요약 끝에 "승인 가능: …"을 출력한다.
+- `plan`은 추가로 (1) `prepare_from`이 지났는데 `issues/<issue_id>.json`이 없는 달력 항목, (2) 사람이 1명 이상 있는데 달력의 어느 항목 `categories`에도 없는 카테고리를 알린다. 시험: `test_plan_reports_missing_issue_file`, `test_plan_reports_uncovered_category`.
+
 ---
 
 ## File Structure

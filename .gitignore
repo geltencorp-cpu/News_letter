@@ -1,0 +1,6 @@
+config.json
+out/
+.superpowers/
+__pycache__/
+*.pyc
+.pytest_cache/

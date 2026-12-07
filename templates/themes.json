@@ -1,0 +1,6 @@
+{
+  "winter": {"bg": "#1f3c88", "box": "#314b91", "box_border": "#5066a1", "accent": "#ffc72c", "deco": "deco-winter.png"},
+  "spring": {"bg": "#1e8a50", "box": "#30935e", "box_border": "#4fa376", "accent": "#ffc72c", "deco": "deco-spring.png"},
+  "summer": {"bg": "#0a7f94", "box": "#1d899c", "box_border": "#3f9bab", "accent": "#ffc72c", "deco": "deco-summer.png"},
+  "autumn": {"bg": "#c2491a", "box": "#c7572c", "box_border": "#cf704b", "accent": "#ffc72c", "deco": "deco-autumn.png"}
+}
