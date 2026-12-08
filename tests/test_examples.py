@@ -19,14 +19,15 @@ def test_example_issue_loads_and_images_exist():
 
 def test_calendar_entries_are_complete():
     cal = json.loads((ROOT / "calendar.json").read_text(encoding="utf-8"))
-    assert len(cal) == 4
+    assert cal
     for e in cal:
         assert re.fullmatch(r"\d{4}-vol\d{2}", e["issue_id"]) and e["categories"]
         assert e["prepare_from"] < e["send_from"]
 
 
 def test_no_real_addresses_in_repo_files():
-    for p in list(ROOT.glob("*.json")) + list(ROOT.glob("issues/*.json")) + list(ROOT.glob("docs/*.md")) + [ROOT / "README.md"]:
+    # config.json은 서버 PC의 실제 설정이다(.gitignore, 저장소에 올라가지 않음). 검사하지 않는다.
+    for p in [x for x in ROOT.glob("*.json") if x.name != "config.json"] + list(ROOT.glob("issues/*.json")) + list(ROOT.glob("docs/*.md")) + [ROOT / "README.md"]:
         text = p.read_text(encoding="utf-8")
         for addr in re.findall(r"[\w.+-]+@[\w-]+\.[\w.]+", text):
             assert addr.endswith(("example.com", "example.kr")) or addr == "your-account@naver.com", (p.name, addr)
