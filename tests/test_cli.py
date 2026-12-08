@@ -319,3 +319,30 @@ def test_plan_moves_past_issue_to_late(env, capsys):
     d = json.loads(out)
     assert "2027-vol01" not in [x["issue_id"] for x in d["due"]]
     assert "2027-vol01" in [x["issue_id"] for x in d["late"]]
+
+
+def test_send_limit_sends_part_and_resumes(env, capsys):
+    tested(env)
+    code, out = run(env, "send", ISSUE(env), "--confirm", "4", "--limit", "3", capsys=capsys)
+    assert code == 0 and len(SMTP.sent) == 3
+    assert "남은 인원 1" in out and "send --confirm 1 --limit 3" in out
+    code, _ = run(env, "send", ISSUE(env), "--confirm", "1", capsys=capsys)
+    assert code == 0 and len(SMTP.sent) == 1
+
+
+def test_send_refused_over_daily_limit(env, capsys):
+    c = copy.deepcopy(env.config); c["send"]["daily_limit"] = 3; env.write_config(c)
+    tested(env)
+    code, out = run(env, "send", ISSUE(env), "--confirm", "4", capsys=capsys)
+    assert code == 2 and SMTP.sent == [] and "하루 발송 한도(3통)" in out and "--limit 3" in out
+    code, _ = run(env, "send", ISSUE(env), "--confirm", "4", "--limit", "3", capsys=capsys)
+    assert code == 0 and len(SMTP.sent) == 3
+    code, out = run(env, "send", ISSUE(env), "--confirm", "1", capsys=capsys)
+    assert code == 2 and SMTP.sent == [] and "오늘은 더 보낼 수 없습니다" in out
+
+
+def test_build_proposes_daily_split(env, capsys):
+    c = copy.deepcopy(env.config); c["send"]["daily_limit"] = 3; env.write_config(c)
+    code, out = run(env, "build", ISSUE(env), capsys=capsys)
+    assert "하루 3통씩 2일" in out and "send --confirm 4 --limit 3" in out
+    assert "해시태그: #어린이 안전교육" in out and "조회수 표시 없음" in out

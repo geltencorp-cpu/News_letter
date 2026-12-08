@@ -111,12 +111,23 @@ def cmd_build(args, cfg, fetch, tables, **_):
         reasons[x.reason] = reasons.get(x.reason, 0) + 1
     checks = [{"name": r.name, "category": r.category, "memo": r.needs_check} for r in job.targets if r.needs_check]
     size_kb = max((len(r.html.encode()) + sum(map(len, r.images.values())) * 4 // 3) for r in rendered.values()) // 1000
+    daily = cfg["send"]["daily_limit"]
+    per_day, days = _daily_plan(len(job.targets), daily)
+
+    def ch_line(key, label):
+        c = channel[key]
+        how = "자동" if issue["channel"][key] == "auto" else "지정"
+        v = f" — 조회수 {c['views']:,}회" if c.get("views") is not None else " — 조회수 표시 없음"
+        return f"{label}({how}): {c['title']}{v}"
+
     data = {
         "issue_id": issue["id"], "subject": rendered[first].subject,
         "hero": {k: issue["hero"][k] for k in ("title", "subtitle", "description", "caption", "blog_url")},
         "cards": [{"tag": c["tag"], "title": c["title"]} for c in issue["cards"]],
-        "youtube": {"title": channel["youtube"]["title"], "url": channel["youtube"]["url"]},
-        "blog": {"title": channel["blog"]["title"], "url": channel["blog"]["url"]},
+        "youtube": {k: channel["youtube"].get(k) for k in ("title", "url", "views")},
+        "blog": {k: channel["blog"].get(k) for k in ("title", "url", "views")},
+        "tags": cfg["program"]["tags"],
+        "daily_limit": daily, "per_day": per_day, "days": days,
         "cta_banner": issue["cta_banner"],
         "categories": [{"name": c, "count": job.count(c), "note": job.note(c)} for c in issue["categories"]],
         "total": len(job.targets), "excluded": reasons, "needs_check": checks,
@@ -132,10 +143,8 @@ def cmd_build(args, cfg, fetch, tables, **_):
              f"대표사진: {issue['hero']['caption']} → {issue['hero']['blog_url']}",
              "교육카드:"]
     lines += [f"  {i}. [{c['tag']}] {c['title']}" for i, c in enumerate(issue["cards"], 1)]
-    lines += [f"유튜브(자동): {channel['youtube']['title']}" if issue["channel"]["youtube"] == "auto"
-              else f"유튜브(지정): {channel['youtube']['title']}",
-              f"블로그(자동): {channel['blog']['title']}" if issue["channel"]["blog"] == "auto"
-              else f"블로그(지정): {channel['blog']['title']}",
+    lines += [ch_line("youtube", "유튜브"), ch_line("blog", "블로그"),
+              "해시태그: " + " ".join("#" + t for t in cfg["program"]["tags"]),
               f"안내 띠: {issue['cta_banner']}", "", "보낼 대상:"]
     for c in data["categories"]:
         lines.append(f"  {c['name']}: {c['count']}명" + (f" — 멘트: {c['note']}" if c["note"] else " — 멘트 없음"))
@@ -152,7 +161,11 @@ def cmd_build(args, cfg, fetch, tables, **_):
         lines.append("미리보기 그림: " + png)
     if cfg.get("approvers"):
         lines.append("승인 가능: " + ", ".join(cfg["approvers"]))
-    lines.append(f"다음 순서: test → (승인 후) send --confirm {data['total']}")
+    if days > 1:
+        lines.append(f"발송 제안: 하루 {per_day}통씩 {days}일(하루 한도 {daily}통). 대표님께 하루 통수를 확인받으세요.")
+        lines.append(f"다음 순서: test → (승인 후) send --confirm {data['total']} --limit {per_day}")
+    else:
+        lines.append(f"다음 순서: test → (승인 후) send --confirm {data['total']}")
     _emit(args, data, lines)
     return 0
 
@@ -202,6 +215,23 @@ def cmd_test(args, cfg, fetch, tables, smtp_factory, sleep, **_):
     return 0
 
 
+def _sent_today(cfg, day):
+    """모든 호를 합쳐 그 날짜에 발송이 기록된 통수(시험 메일은 세지 않는다)."""
+    log_dir = os.path.join(cfg["out_dir"], "log")
+    if not os.path.isdir(log_dir):
+        return 0
+    return sum(SendLog(cfg["out_dir"], name[:-len(".jsonl")]).sent_on(day)
+               for name in os.listdir(log_dir) if name.endswith(".jsonl"))
+
+
+def _daily_plan(total, daily):
+    """(하루 통수, 필요한 날 수). 한도가 없으면 하루에 모두."""
+    if total <= 0:
+        return 0, 0
+    per = min(total, daily) if daily else total
+    return per, -(-total // per)
+
+
 # 서버가 분명히 거절한 경우만 "실패"(다시 보내도 안전). 그 밖의 예외는 보냈는지 알 수 없다.
 _REJECTED = (smtplib.SMTPRecipientsRefused, smtplib.SMTPSenderRefused, smtplib.SMTPDataError)
 
@@ -237,17 +267,30 @@ def _send_locked(args, cfg, fetch, tables, smtp_factory, sleep):
     if args.confirm != n:
         raise Stop(f"--confirm {args.confirm} 이(가) 실제 대상 인원과 다릅니다. 실제 대상은 {n}명입니다. "
                    "보고한 인원과 대상을 다시 확인하세요. 아무에게도 보내지 않았습니다.")
+    total = n
+    if args.limit is not None:
+        if args.limit <= 0:
+            raise Stop("--limit(오늘 보낼 통수)은 1 이상이어야 합니다. 아무에게도 보내지 않았습니다.")
+        n = min(n, args.limit)
+    daily = cfg["send"]["daily_limit"]
+    if daily:
+        today = datetime.datetime.now().astimezone().date().isoformat()
+        done = _sent_today(cfg, today)
+        if done + n > daily:
+            room = max(daily - done, 0)
+            raise Stop(f"하루 발송 한도({daily}통)를 넘습니다. 오늘 이미 {done}통을 보냈고 이번에 {n}통을 보내려 했습니다. "
+                       + (f"오늘은 --limit {room} 까지만 보낼 수 있습니다. " if room else "오늘은 더 보낼 수 없습니다. ")
+                       + "아무에게도 보내지 않았습니다.")
     limit = cfg["send"]["max_per_run"]
-    if not isinstance(limit, int) or isinstance(limit, bool):
-        raise Stop("설정의 send.max_per_run은 숫자여야 합니다.")
     if n > limit:
         raise Stop(f"한 번에 보낼 수 있는 인원({limit}명)을 넘습니다(대상 {n}명). 아무에게도 보내지 않았습니다.")
+    todo = job.targets[:n]
     mailer = _open_mailer(cfg, smtp_factory)
     ok = failed = unsure = streak = 0
     stop_after = cfg["send"].get("max_consecutive_failures", 5)
     aborted = False
     try:
-        for i, r in enumerate(job.targets):
+        for i, r in enumerate(todo):
             job.log.record_attempt(r.email, r.category)
             try:
                 mailer.send(build_message(rendered[r.category], cfg["sender"], r.email))
@@ -270,7 +313,7 @@ def _send_locked(args, cfg, fetch, tables, smtp_factory, sleep):
                 sleep(cfg["send"]["delay_seconds"])
     finally:
         mailer.__exit__(None, None, None)
-    left = n - ok - unsure
+    left = total - ok - unsure
     data = {"issue_id": job.issue["id"], "sent": ok, "failed": failed, "uncertain": unsure,
             "remaining": left, "aborted": aborted}
     lines = [f"[{job.issue['id']}] 발송 결과: 성공 {ok}, 실패 {failed}, 불확실 {unsure}, 남은 인원 {left}"]
@@ -280,7 +323,8 @@ def _send_locked(args, cfg, fetch, tables, smtp_factory, sleep):
         lines.append(f"불확실 {unsure}명은 메일이 나갔는지 알 수 없습니다(응답 없이 끊김). 자동으로 다시 보내지 않습니다. "
                      "status로 명단을 확인해 대표님께 보고하세요.")
     if left:
-        lines.append(f"남은 사람에게 이어서 보내려면: send --confirm {left}")
+        lines.append(f"남은 사람에게 이어서 보내려면: send --confirm {left}"
+                     + (f" --limit {args.limit}" if args.limit else ""))
     _emit(args, data, lines)
     return 1 if (failed or unsure) else 0
 
@@ -417,6 +461,7 @@ def main(argv=None, *, fetch=http_get, smtp_factory=smtplib.SMTP_SSL, tables=Non
         p.add_argument("issue", help="호 내용 파일 경로")
         if name == "send":
             p.add_argument("--confirm", type=int, required=True, help="대표에게 보고한 대상 인원수")
+            p.add_argument("--limit", type=int, default=None, help="이번에 보낼 통수(나머지는 다음에 이어서)")
             p.add_argument("--retry-uncertain", action="store_true",
                            help="발송 여부가 불확실한 사람도 다시 보냄(대표가 지시했을 때만)")
     args = ap.parse_args(argv)

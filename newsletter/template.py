@@ -78,34 +78,27 @@ def build_html(v):
                  f'<div style="font-size:13px;color:{GRAY};padding-top:6px;line-height:1.6;">{e(c["description"])}</div>')
         cards.append(_card(f"card{i}", c["title"], inner, c.get("url")))
 
+    def views(c):
+        if c.get("views") is None:
+            return ""
+        return (f'<span style="font-size:12px;font-weight:700;color:{GRAY};padding-left:8px;">'
+                f'조회수 {int(c["views"]):,}회</span>')
+
     def channel_card(key, badge, badge_bg, link_label):
         c = v["channel"][key]
         inner = (f'<span style="display:inline-block;background:{badge_bg};color:#ffffff;font-size:11px;font-weight:700;'
                  f'padding:3px 9px;border-radius:999px;">{badge}</span>'
+                 f'{views(c)}'
                  f'<div style="font-size:16px;font-weight:700;color:{DARK};padding-top:10px;line-height:1.4;">{e(c["title"])}</div>'
                  f'<div style="padding-top:8px;"><a href="{e(c["url"])}" target="_blank" style="font-size:13px;'
                  f'font-weight:700;color:{NAVY};text-decoration:none;">{link_label} &rarr;</a></div>')
         return _card(key, c["title"], inner, c["url"])
 
-    chips = "".join(
+    tags = "".join(
         f'<span style="display:inline-block;background:#ffffff;border:1px solid #dadbe0;border-radius:999px;'
-        f'padding:7px 14px;margin:0 6px 8px 0;font-size:13px;font-weight:700;color:{DARK};">{e(m)}</span>'
-        for m in v["program"]["methods"])
-
-    def item(it):
-        return (f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#ffffff" '
-                f'style="background:#ffffff;border-radius:12px;"><tr>'
-                f'<td style="padding:14px 16px;font-family:{FONT};border-left:4px solid {NAVY};border-radius:12px;">'
-                f'<div style="font-size:15px;font-weight:700;color:{DARK};">{e(it["title"])}</div>'
-                f'<div style="font-size:12px;color:{GRAY};padding-top:5px;line-height:1.5;">{e(it["description"])}</div>'
-                f'</td></tr></table>')
-    items = v["program"]["items"]
-    item_rows = "".join(_pair(item(items[i]), item(items[i + 1]) if i + 1 < len(items) else "")
-                        for i in range(0, len(items), 2))
-
-    def sub_head(text):
-        return (f'<div style="font-family:{FONT};font-size:15px;font-weight:700;color:{DARK};'
-                f'border-left:4px solid {NAVY};padding-left:8px;margin:18px 0 12px 0;">{text}</div>')
+        f'padding:8px 14px;margin:0 6px 10px 0;font-size:14px;font-weight:700;color:{NAVY};white-space:nowrap;">'
+        f'#{e(str(m).lstrip("#").strip())}</span> '
+        for m in v["program"]["tags"])
 
     program_link = (f'<td align="right" valign="bottom" style="font-family:{FONT};white-space:nowrap;">'
                     f'<a href="{e(v["proposal"])}" target="_blank" style="font-size:13px;font-weight:700;color:{NAVY};'
@@ -162,10 +155,8 @@ def build_html(v):
 
 <tr><td class="pad" bgcolor="{LIGHT}" style="background:{LIGHT};{pad}padding-top:44px;padding-bottom:28px;">
 {_section_head("PROGRAM", "안전택 교육 프로그램", None, program_link)}
-{sub_head("교육 운영 방식")}
-<div style="font-family:{FONT};line-height:1.2;">{chips}</div>
-{sub_head("대표 교육 아이템")}
-{item_rows}
+<div style="height:20px;line-height:20px;font-size:0;">&nbsp;</div>
+<div style="font-family:{FONT};line-height:1.2;">{tags}</div>
 </td></tr>
 
 <tr><td class="pad" bgcolor="{accent}" style="background:{accent};{pad}padding-top:16px;padding-bottom:16px;">
@@ -216,8 +207,9 @@ def build_text(v):
     for c in v["cards"]:
         lines.append(f"- [{c['tag']}] {c['title']}: {c['description']}" + (f" {c['url']}" if c.get("url") else ""))
     lines += ["", "■ 영상과 글",
-              f"- 유튜브: {v['channel']['youtube']['title']} {v['channel']['youtube']['url']}",
-              f"- 블로그: {v['channel']['blog']['title']} {v['channel']['blog']['url']}", "",
+              f"- 유튜브: {v['channel']['youtube']['title']}" + (f" (조회수 {v['channel']['youtube']['views']:,}회)" if v['channel']['youtube'].get('views') is not None else "") + f" {v['channel']['youtube']['url']}",
+              f"- 블로그: {v['channel']['blog']['title']}" + (f" (조회수 {v['channel']['blog']['views']:,}회)" if v['channel']['blog'].get('views') is not None else "") + f" {v['channel']['blog']['url']}", "",
+              "■ 안전택 교육 프로그램", " ".join("#" + str(t).lstrip("#").strip() for t in v["program"]["tags"]), "",
               "■ " + v["cta_banner"], f"전화 {co['tel']}", "맞춤 제안서 받기 " + v["proposal_request"], "",
               "--", f"{co['name']} | Tel {co['tel']} | {co['email']}", co["address"], v["footer_notice"],
               f"수신을 원하지 않으시면 {v['sender_address']} 로 제목에 '수신거부'라고 적어 회신해 주세요."]

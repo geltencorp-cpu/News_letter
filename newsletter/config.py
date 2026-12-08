@@ -11,18 +11,14 @@ class ConfigError(Exception):
 DEFAULTS = {
     "stats_title": "안전택 교육 실적",
     "approvers": [],
-    "send": {"max_per_run": 100, "delay_seconds": 3, "ad_prefix": True},
+    "send": {"max_per_run": 100, "delay_seconds": 3, "ad_prefix": True, "daily_limit": 30},
     "out_dir": "out",
     "calendar": "calendar.json",
     "issues_dir": "issues",
     "program": {
-        "methods": ["찾아가는 안전교육", "강사 파견형", "교구 체험형", "부스 체험형", "태블릿형"],
-        "items": [
-            {"title": "VR 안전교육", "description": "교통·소방·생활, VR로 직접 겪어봐요"},
-            {"title": "태블릿 안전교육", "description": "터치로 배우는 참여형 학습"},
-            {"title": "어르신 디지털교실", "description": "키오스크 · 보이스피싱 · AI 리터러시"},
-            {"title": "스몸비 체험", "description": "폰 보며 걷기의 위험 체감"},
-        ],
+        "tags": ["어린이 안전교육", "교통안전", "소방안전", "생활안전", "어르신 안전교육", "맞춤형 안전교육",
+                 "찾아가는 안전교육", "강사 파견형 안전교육", "VR안전교육", "예산 절감형 안전교육",
+                 "행안부", "40대안전교육", "로보카 폴리 안전교육"],
     },
 }
 
@@ -64,6 +60,13 @@ def load_config(path):
     stats = cfg.get("stats")
     if not isinstance(stats, list) or len(stats) != 3:
         raise ConfigError("설정의 stats는 정확히 3개여야 합니다")
+    tags = cfg["program"].get("tags")
+    if not isinstance(tags, list) or not tags or not all(isinstance(t, str) and t.strip() for t in tags):
+        raise ConfigError("설정의 program.tags(해시태그 목록)가 비어 있습니다")
+    for k in ("max_per_run", "daily_limit"):
+        n = cfg["send"].get(k)
+        if not isinstance(n, int) or isinstance(n, bool) or n < 0:
+            raise ConfigError(f"설정의 send.{k}는 0 이상의 숫자여야 합니다")
     if not cfg.get("test_recipients"):
         raise ConfigError("설정에 test_recipients(시험 메일 받을 주소)가 없습니다")
     src = cfg["recipients"]["source"]

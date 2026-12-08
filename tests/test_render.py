@@ -186,3 +186,41 @@ def test_custom_deco_png_is_reencoded(env):
     Image.new("RGBA", (400, 200), (255, 255, 255, 40)).save(env.root / "issues" / "d.png")
     r, _, _ = make(env, issue_change=lambda d: d.update(theme={"bg": "#123456", "deco": "d.png"}))
     assert r.images["deco"][:4] == b"\x89PNG"
+
+
+def test_program_section_shows_hashtags(env):
+    r, cfg, _ = make(env)
+    assert "#어린이 안전교육" in r.html and "#로보카 폴리 안전교육" in r.html
+    assert "#VR안전교육" in r.text
+    assert "대표 교육 아이템" not in r.html
+
+
+def test_channel_card_shows_views_only_when_known(env):
+    r, _, iss = make(env)
+    assert "조회수" not in r.html
+    ch = copy.deepcopy(CH); ch["youtube"]["views"] = 12345
+    r2 = render(iss, load_config(str(env.config_path)), ch, "안전과", nofetch)
+    assert r2.html.count("조회수 12,345회") == 1 and "조회수 12,345회" in r2.text
+
+
+def test_channel_image_falls_back_to_original_address(env):
+    from newsletter.render import load_images
+    _, _, iss = make(env)
+    ch = copy.deepcopy(CH)
+    ch["blog"].update(image="https://x.example.com/a.jpg?type=w800", image_alt="https://x.example.com/a.jpg?type=s3")
+    seen = []
+
+    def fetch(url):
+        seen.append(url)
+        if url.endswith("w800"):
+            raise OSError("HTTP Error 404")
+        return jpeg()
+    assert load_images(iss, ch, fetch)["blog"][:2] == b"\xff\xd8"
+    assert seen == ["https://x.example.com/a.jpg?type=w800", "https://x.example.com/a.jpg?type=s3"]
+
+
+def test_issue_rejects_bad_views(env):
+    from newsletter.issue import IssueError
+    d = copy.deepcopy(env.issue); d["channel"]["blog"]["views"] = "많음"; env.write_issue(d)
+    with pytest.raises(IssueError):
+        load_issue(str(env.issue_path))

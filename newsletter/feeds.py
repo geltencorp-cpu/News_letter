@@ -13,6 +13,7 @@ UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
       "Chrome/124.0.0.0 Safari/537.36")
 _ATOM = "{http://www.w3.org/2005/Atom}"
 _YT = "{http://www.youtube.com/xml/schemas/2015}"
+_MEDIA = "{http://search.yahoo.com/mrss/}"
 _CID = re.compile(r"UC[\w-]{22}")
 _CID_IN_PAGE = [re.compile(p) for p in (
     r"feeds/videos\.xml\?channel_id=(UC[\w-]{22})",
@@ -53,8 +54,18 @@ def _channel_id(channel, fetch):
     raise ValueError("채널 ID를 찾지 못했습니다")
 
 
+def _views(entry):
+    st = entry.find(f"{_MEDIA}group/{_MEDIA}community/{_MEDIA}statistics")
+    try:
+        return int(st.get("views")) if st is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
 def latest_youtube(channel, fetch=http_get):
-    """channel: 채널 주소(@핸들 포함) 또는 UC로 시작하는 채널 ID."""
+    """피드에 실린 최근 영상(15개 안팎) 중 조회수가 가장 높은 영상. 조회수가 없으면 최신 영상.
+
+    channel: 채널 주소(@핸들 포함) 또는 UC로 시작하는 채널 ID."""
     try:
         cid = _channel_id(channel, fetch)
     except Exception as e:
@@ -63,17 +74,19 @@ def latest_youtube(channel, fetch=http_get):
     for url in (f"https://www.youtube.com/feeds/videos.xml?playlist_id=UU{cid[2:]}",
                 f"https://www.youtube.com/feeds/videos.xml?channel_id={cid}"):
         try:
-            entry = _xml(fetch(url)).find(_ATOM + "entry")
-            if entry is None:
+            entries = _xml(fetch(url)).findall(_ATOM + "entry")
+            if not entries:
                 last = "영상이 없습니다"
                 continue
+            # max는 같은 값이면 앞의 것(더 최신)을 고른다
+            entry = max(entries, key=lambda x: _views(x) or 0)
             vid = (entry.findtext(_YT + "videoId") or "").strip()
             title = (entry.findtext(_ATOM + "title") or "").strip()
             if not re.fullmatch(r"[\w-]{6,20}", vid) or not title:
                 last = "영상 정보가 비어 있습니다"
                 continue
             return {"title": title, "url": f"https://www.youtube.com/watch?v={vid}",
-                    "image": f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"}
+                    "image": f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg", "views": _views(entry)}
         except Exception as e:
             last = e
     raise FeedError(f"유튜브 최신 영상을 가져오지 못했습니다: {last}")
@@ -99,10 +112,12 @@ def latest_blog(blog_url, fetch=http_get):
     if not title or not link.startswith("http"):
         raise FeedError("블로그 최신 글을 가져오지 못했습니다: 글 정보가 비어 있습니다")
     m = re.search(r'<img[^>]+src=["\'](https?://[^"\']+)["\']', item.findtext("description") or "")
-    image = None
+    image = alt = None
     if m:
-        image = re.sub(r"\?type=\w+$", "?type=w800", unescape(m.group(1)))
-    return {"title": title, "url": link, "image": image}
+        alt = unescape(m.group(1))
+        image = re.sub(r"\?type=\w+$", "?type=w800", alt)
+    # 블로그 조회수는 공개돼 있지 않아 자동으로는 알 수 없다(views 없음)
+    return {"title": title, "url": link, "image": image, "image_alt": alt if alt != image else None}
 
 
 def resolve_channel(issue, config, fetch=http_get):

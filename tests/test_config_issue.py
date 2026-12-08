@@ -63,7 +63,7 @@ def test_config_defaults(env):
     c = load_config(str(env.config_path))
     assert c["send"]["max_per_run"] == 100 and c["send"]["ad_prefix"] is True
     assert c["send"]["delay_seconds"] == 0
-    assert len(c["program"]["items"]) == 4
+    assert "어린이 안전교육" in c["program"]["tags"] and c["send"]["daily_limit"] == 30
 
 
 def test_config_requires_three_stats(env):

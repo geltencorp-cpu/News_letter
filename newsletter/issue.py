@@ -98,6 +98,9 @@ def load_issue(path):
             for kk in ("title", "url"):
                 _text(v, kk, f"channel.{k}.")
             _url(v["url"], f"channel.{k}.url")
+            if v.get("views") is not None and (not isinstance(v["views"], int) or isinstance(v["views"], bool)
+                                               or v["views"] < 0):
+                raise IssueError(f"channel.{k}.views(조회수)는 0 이상의 숫자여야 합니다")
     d["id"] = issue_id(d["year"], d["vol"])
     d["base_dir"] = os.path.dirname(os.path.abspath(path))
     d["path"] = os.path.abspath(path)

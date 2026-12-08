@@ -66,7 +66,16 @@ def load_images(issue, channel, fetch=http_get):
         src = channel[key].get("image")
         if src is not None and not isinstance(src, str):
             raise ImageError(f"channel.{key}.image는 그림 경로나 주소(글자)여야 합니다")
-        images[key] = load_image(src, base, fetch, 624, 1.73) if src else placeholder(624, 360, theme["bg"])
+        if not src:
+            images[key] = placeholder(624, 360, theme["bg"])
+            continue
+        try:
+            images[key] = load_image(src, base, fetch, 624, 1.73)
+        except ImageError:
+            alt = channel[key].get("image_alt")
+            if not isinstance(alt, str) or not alt:
+                raise
+            images[key] = load_image(alt, base, fetch, 624, 1.73)
     with open(os.path.join(TEMPLATES, "assets", "logo.png"), "rb") as f:
         images["logo"] = f.read()
     if deco and deco[0] == "builtin":

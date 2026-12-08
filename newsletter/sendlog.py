@@ -52,6 +52,10 @@ class SendLog:
         finally:
             f.close()
 
+    def sent_on(self, day):
+        """그 날짜(YYYY-MM-DD)에 발송이 기록된 통수."""
+        return sum(1 for e in self.entries() if e["event"] == "sent" and str(e.get("at", "")).startswith(day))
+
     def record_test(self, hashes, targets):
         self._append({"event": "test", "hashes": sorted(hashes), "targets": sorted(targets)})
 

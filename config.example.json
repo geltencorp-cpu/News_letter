@@ -50,6 +50,7 @@
   },
   "send": {
     "max_per_run": 100,
+    "daily_limit": 30,
     "delay_seconds": 3,
     "ad_prefix": true
   },
