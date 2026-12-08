@@ -94,7 +94,8 @@ def render(issue, config, channel, category, fetch=http_get, images=None):
     v = {
         "subject": subject, "theme": theme, "has_deco": "deco" in images,
         "year": issue["year"], "vol": f"{issue['vol']:02d}", "period": issue["period"],
-        "note": (issue.get("category_notes") or {}).get(category, "") if category else "",
+        "note": "\n".join(x for x in (issue.get("greeting", ""),
+                                      (issue.get("category_notes") or {}).get(category, "") if category else "") if x),
         "hero": issue["hero"], "cards": issue["cards"], "channel": channel,
         "stats_title": config["stats_title"], "stats": config["stats"],
         "program": config["program"], "cta_banner": issue["cta_banner"],

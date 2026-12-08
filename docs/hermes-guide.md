@@ -169,6 +169,7 @@ python -m newsletter status issues/2027-vol01.json
   "period": "JAN – FEB 2027",
   "theme": "winter",
   "subject": "메일 제목 ((광고) 표시는 자동으로 붙는다)",
+  "greeting": "표지 맨 위 인사말(선택). 모든 카테고리에 같이 들어간다",
   "hero": {
     "title": "표지 큰 제목",
     "subtitle": "1~2월 안전택 소식",
@@ -187,6 +188,8 @@ python -m newsletter status issues/2027-vol01.json
 }
 ```
 
+- `greeting`은 대표가 정해 준 문장만 쓴다. "방문해서 뵈었던"처럼 만난 사실을 말하는
+  문장이므로, 실제로 만난 적이 없는 사람이 대상에 있으면 대표에게 알린다.
 - `cards`는 정확히 4장.
 - `theme`은 `winter`, `spring`, `summer`, `autumn` 중 하나이거나
   `{"bg": "#1f3c88"}`처럼 배경색을 직접 적는다.

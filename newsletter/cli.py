@@ -121,7 +121,7 @@ def cmd_build(args, cfg, fetch, tables, **_):
         return f"{label}({how}): {c['title']}{v}"
 
     data = {
-        "issue_id": issue["id"], "subject": rendered[first].subject,
+        "issue_id": issue["id"], "subject": rendered[first].subject, "greeting": issue.get("greeting"),
         "hero": {k: issue["hero"][k] for k in ("title", "subtitle", "description", "caption", "blog_url")},
         "cards": [{"tag": c["tag"], "title": c["title"]} for c in issue["cards"]],
         "youtube": {k: channel["youtube"].get(k) for k in ("title", "url", "views")},
@@ -138,6 +138,7 @@ def cmd_build(args, cfg, fetch, tables, **_):
     }
     lines = [f"[{issue['id']}] 메일을 만들었습니다.", "",
              f"제목: {data['subject']}",
+             "인사말: " + (issue.get("greeting") or "없음"),
              f"표지: {issue['hero']['title']}",
              f"      {issue['hero']['subtitle']} / {issue['hero']['description']}",
              f"대표사진: {issue['hero']['caption']} → {issue['hero']['blog_url']}",

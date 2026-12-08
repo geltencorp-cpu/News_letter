@@ -224,3 +224,11 @@ def test_issue_rejects_bad_views(env):
     d = copy.deepcopy(env.issue); d["channel"]["blog"]["views"] = "많음"; env.write_issue(d)
     with pytest.raises(IssueError):
         load_issue(str(env.issue_path))
+
+
+def test_greeting_shown_above_category_note(env):
+    r, _, _ = make(env, issue_change=lambda d: d.update(greeting="2026년에 방문해 뵈었던 예시입니다."))
+    assert "2026년에 방문해 뵈었던 예시입니다.<br>재난·화재" in r.html
+    assert r.text.startswith("2026년에 방문해 뵈었던 예시입니다.")
+    r2, _, _ = make(env, category="교통·도로과")
+    assert "2026년에 방문해 뵈었던 예시입니다." in r2.html

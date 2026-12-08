@@ -66,6 +66,8 @@ def load_issue(path):
     for k in ("title", "subtitle", "description", "image", "caption", "blog_url"):
         _text(hero, k, "hero.")
     _url(hero["blog_url"], "hero.blog_url")
+    if d.get("greeting") is not None and (not isinstance(d["greeting"], str) or not d["greeting"].strip()):
+        raise IssueError("호 파일의 greeting(인사말)이 비어 있습니다")
     cards = d.get("cards")
     if not isinstance(cards, list) or len(cards) != 4:
         raise IssueError("교육카드(cards)는 정확히 4장이어야 합니다")

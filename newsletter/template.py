@@ -60,7 +60,7 @@ def build_html(v):
         note = (f'<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin-bottom:18px;"><tr>'
                 f'<td bgcolor="{t["box"]}" style="background:{t["box"]};border:1px solid {t["box_border"]};'
                 f'border-radius:8px;padding:10px 14px;font-family:{FONT};font-size:14px;line-height:1.5;'
-                f'font-weight:700;color:#ffffff;">{e(v["note"])}</td></tr></table>')
+                f'font-weight:700;color:#ffffff;">{e(v["note"]).replace(chr(10), "<br>")}</td></tr></table>')
 
     stats = ""
     for i, s in enumerate(v["stats"]):
